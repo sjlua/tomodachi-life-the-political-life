@@ -2989,24 +2989,14 @@ textarea,
   text-align: center;
   overflow-wrap: break-word;
 }
-.gov-seat-slider-row {
+.gov-seat-count-actions {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
   min-width: 0;
 }
-.gov-seat-slider-row input[type="range"] {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 44px;
-  margin: 0;
-}
-.gov-seat-slider-row output {
-  flex: 0 0 auto;
-  min-width: 64px;
-  font-weight: 800;
-  text-align: right;
-}
+.gov-seat-count-actions .btn { min-height: 44px; }
 #govAutoNominateBtn { align-self: flex-start; min-height: 44px; }
 #govSeatList { display: grid; gap: 12px; min-width: 0; }
 .gov-seat-card {
@@ -3077,6 +3067,22 @@ textarea,
   min-height: 44px;
 }
 .gov-seat-add-control .btn { flex: 0 0 auto; min-height: 44px; }
+.gov-independent-control { display: grid; gap: 8px; min-width: 0; }
+.gov-independent-toggle { justify-self: start; min-height: 44px; }
+.gov-independent-panel {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.gov-independent-panel[hidden] { display: none; }
+.gov-independent-panel select {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 44px;
+}
+.gov-independent-panel .btn { flex: 0 0 auto; min-height: 44px; }
 .gov-manual-seat { display: grid; gap: 12px; min-width: 0; }
 .gov-manual-seat-title { margin: 8px 0 0; font-size: 1.05rem; }
 .gov-manual-seat .field-hint { margin: 0; }

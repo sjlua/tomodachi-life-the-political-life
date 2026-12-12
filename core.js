@@ -516,7 +516,7 @@
 
   /* Extra points in a government seat, on top of the usual
      candidate score (ideology up to 5, family affinity, appeal
-     and jitter). Standing in your home family seat helps most,
+     and jitter). Standing in the seat for your own family helps most,
      holding the seat already helps just as much, and leading
      your party helps a little. Party swing adds its usual
      -2 to +2 on top, and party loyalty still puts a member's
@@ -600,28 +600,145 @@
   }
 
   /* Auto-nomination from party rankings. Each party contests as
-     many seats as it has ranked members, in seat order: the
-     leader (rank 1) fills the first seat, rank 2 the next, and
-     so on. A party with fewer members than seats simply does
-     not contest the later seats. Nobody is nominated twice: a
-     member already standing for another party is skipped, which
-     can only happen in a hand-edited save, since a person can
-     only be in one party. Returns one entry per seat, in seat
+     many seats as it has ranked members, up to the number of
+     seats. Members are assigned to seats to maximise matches
+     between a member's personality family and a family seat.
+     The leader stands whenever the party contests a seat and is
+     placed in their family seat where that fits the best
+     assignment. Remaining ties prefer higher-ranked members
+     standing, then higher-ranked members in matching seats,
+     then earlier seats with higher-ranked members in them.
+     Island-wide seats have no family match, so they take the
+     highest-ranked members left by that ordering. Nobody is
+     nominated twice: a member already standing for another
+     party is skipped, which can only happen in a hand-edited
+     save, since a person can only be in one party. islanders
+     supplies each member's family; without it, ranking and
+     seat order decide. Returns one entry per seat, in seat
      order, each a list of { partyId, candidateId, rank }. */
-  function governmentAutoNominations(parties, seatCount) {
+  function governmentAutoNominations(parties, seatCount, islanders) {
     var definitions = governmentSeatDefinitions(seatCount);
     var bySeat = definitions.map(function () { return []; });
     var standing = {};
+    var familyById = {};
+    (islanders || []).forEach(function (islander) {
+      if (islander && islander.id) {
+        familyById[islander.id] = islander.family || TYPE_TO_FAMILY[islander.type] || null;
+      }
+    });
+
+    function bitCount(mask) {
+      var count = 0;
+      while (mask) {
+        count += mask & 1;
+        mask >>= 1;
+      }
+      return count;
+    }
+
+    /* Compare two partial assignments for one party after the
+       same ranked members have been considered. Positive means
+       the first is better. */
+    function compareAssignments(a, b, considered) {
+      if (a.matches !== b.matches) return a.matches - b.matches;
+      for (var i = 0; i < considered; i++) {
+        var aIn = a.included.indexOf(i) !== -1;
+        var bIn = b.included.indexOf(i) !== -1;
+        if (aIn !== bIn) return aIn ? 1 : -1;
+      }
+      for (var rankIndex = 0; rankIndex < considered; rankIndex++) {
+        var aMatched = a.assignment.some(function (entry, seatIndex) {
+          return entry && entry.rankIndex === rankIndex &&
+            definitions[seatIndex].kind === 'family' &&
+            entry.family === definitions[seatIndex].family;
+        });
+        var bMatched = b.assignment.some(function (entry, seatIndex) {
+          return entry && entry.rankIndex === rankIndex &&
+            definitions[seatIndex].kind === 'family' &&
+            entry.family === definitions[seatIndex].family;
+        });
+        if (aMatched !== bMatched) return aMatched ? 1 : -1;
+      }
+      for (var seatIndex = 0; seatIndex < definitions.length; seatIndex++) {
+        var aEntry = a.assignment[seatIndex];
+        var bEntry = b.assignment[seatIndex];
+        if (!!aEntry !== !!bEntry) return aEntry ? 1 : -1;
+        if (aEntry && bEntry && aEntry.rankIndex !== bEntry.rankIndex) {
+          return bEntry.rankIndex - aEntry.rankIndex;
+        }
+      }
+      return 0;
+    }
+
+    /* Exact small search: seats are at most seven, so a mask of
+       filled seats is the state while ranked members are
+       considered in order. This finds the best assignment
+       without trying every combination of a large party. */
+    function bestAssignment(party, entries) {
+      var target = Math.min(entries.length, definitions.length);
+      if (target === 0) return null;
+      var dp = new Array(1 << definitions.length).fill(null);
+      dp[0] = {
+        matches: 0,
+        included: [],
+        assignment: definitions.map(function () { return null; })
+      };
+      entries.forEach(function (entry, entryIndex) {
+        var next = dp.slice();
+        if (entry.candidateId === party.leaderId) {
+          next = new Array(dp.length).fill(null);
+        }
+        dp.forEach(function (state, mask) {
+          if (!state || bitCount(mask) >= target) return;
+          definitions.forEach(function (definition, seatIndex) {
+            if (mask & (1 << seatIndex)) return;
+            var assignment = state.assignment.slice();
+            assignment[seatIndex] = entry;
+            var candidate = {
+              matches: state.matches +
+                (definition.kind === 'family' && entry.family === definition.family ? 1 : 0),
+              included: state.included.concat(entryIndex),
+              assignment: assignment
+            };
+            var nextMask = mask | (1 << seatIndex);
+            if (!next[nextMask] ||
+                compareAssignments(candidate, next[nextMask], entryIndex + 1) > 0) {
+              next[nextMask] = candidate;
+            }
+          });
+        });
+        dp = next;
+      });
+      var best = null;
+      dp.forEach(function (state, mask) {
+        if (!state || bitCount(mask) !== target) return;
+        if (!best || compareAssignments(state, best, entries.length) > 0) best = state;
+      });
+      return best;
+    }
+
     (parties || []).forEach(function (party) {
       if (!party || !party.id) return;
-      var ranked = rankedMemberIds(party.memberIds, party.leaderId);
-      var seatIndex = 0;
-      ranked.forEach(function (candidateId, rankIndex) {
-        if (seatIndex >= definitions.length) return;
-        if (standing[candidateId]) return;
-        standing[candidateId] = true;
-        bySeat[seatIndex].push({ partyId: party.id, candidateId: candidateId, rank: rankIndex + 1 });
-        seatIndex += 1;
+      var entries = rankedMemberIds(party.memberIds, party.leaderId)
+        .map(function (candidateId, rankIndex) {
+          return {
+            candidateId: candidateId,
+            rank: rankIndex + 1,
+            rankIndex: rankIndex,
+            family: familyById[candidateId] || null
+          };
+        })
+        .filter(function (entry) { return !standing[entry.candidateId]; });
+      var best = bestAssignment(party, entries);
+      if (!best) return;
+      best.assignment.forEach(function (entry, seatIndex) {
+        if (!entry) return;
+        standing[entry.candidateId] = true;
+        bySeat[seatIndex].push({
+          partyId: party.id,
+          candidateId: entry.candidateId,
+          rank: entry.rank
+        });
       });
     });
     return definitions.map(function (definition, index) {
@@ -778,7 +895,7 @@
      The usual score (ideology closeness to the party outlook, or
      the personal outlook for an independent, plus family
      affinity, appeal and jitter) with three seat bonuses: a
-     home-family bonus when the candidate belongs to the seat's
+     family-seat bonus when the candidate belongs to the seat's
      family, a leader bonus for a party leader, and an
      incumbency bonus for the islander who currently holds this
      seat. Party swing is added by the caller through

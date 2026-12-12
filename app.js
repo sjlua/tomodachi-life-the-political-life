@@ -49,6 +49,8 @@
   var swingBonus = TLPLCore.swingBonus;
   var isFormalBallot = TLPLCore.isFormalBallot;
   var titleKeyOf = TLPLCore.titleKeyOf;
+  var GOVERNMENT_MIN_SEATS = TLPLCore.GOVERNMENT_MIN_SEATS;
+  var GOVERNMENT_MAX_SEATS = TLPLCore.GOVERNMENT_MAX_SEATS;
   var normaliseSeatCount = TLPLCore.normaliseSeatCount;
   var governmentSeatDefinitions = TLPLCore.governmentSeatDefinitions;
   var seatElectorate = TLPLCore.seatElectorate;
@@ -7075,11 +7077,13 @@
     return standing;
   }
 
-  /* Fill every seat from the party rankings: the leader fills
-     the first seat, rank 2 the next, and so on. Parties with
-     fewer members than seats do not contest the later seats. */
+  /* Fill every seat from the party rankings, matching members
+     to their family seat where possible. The leader stands,
+     and a party with fewer members than seats contests the
+     seats that best match its members. */
   function applyAutoNominations(election) {
-    var nominations = governmentAutoNominations(state.parties, election.seatCount);
+    var nominations = governmentAutoNominations(
+      state.parties, election.seatCount, state.islanders);
     election.seats.forEach(function (seat, index) {
       seat.candidates = [];
       var plan = nominations[index];
@@ -7184,7 +7188,7 @@
   /* Generate every seat's votes from its own electorate. Party
      loyalty is absolute in the seat where the party stands.
      Everyone else favours candidates close to their outlook,
-     with home-family, party leader and sitting member bonuses,
+     with a family-seat bonus, party leader and sitting member bonuses,
      party swing and randomness, so regeneration can differ. */
   function generateGovernmentVotes(election) {
     var current = currentGovernment(election.id);
@@ -7320,9 +7324,9 @@
     list.innerHTML = '';
     var locked = !!election.countedAt;
     var standing = govStandingIds(election);
-    $('govSeatCount').value = String(election.seatCount);
-    $('govSeatCount').disabled = locked;
     $('govSeatCountValue').textContent = election.seatCount + ' seats';
+    $('addGovSeatBtn').disabled = locked || election.seatCount >= GOVERNMENT_MAX_SEATS;
+    $('removeGovSeatBtn').disabled = locked || election.seatCount <= GOVERNMENT_MIN_SEATS;
     $('govAutoNominateBtn').disabled = locked;
     var problems = governmentSetupProblems(election);
     var error = $('govSetupError');
@@ -7377,7 +7381,7 @@
           tags.push('Party leader');
         }
         if (seat.kind === 'family' && candidate.family === seat.family) {
-          tags.push('Home family');
+          tags.push('An islander of the ' + seat.family + ' family');
         }
         detail.textContent = tags.join(' · ');
         copy.appendChild(detail);
@@ -7524,7 +7528,18 @@
         });
         if (independents.length > 0) {
           var indyWrap = document.createElement('div');
-          indyWrap.className = 'gov-seat-add-control';
+          indyWrap.className = 'gov-independent-control';
+          var panelId = 'govIndependentPanel-' + seat.id;
+          var toggleIndyBtn = document.createElement('button');
+          toggleIndyBtn.type = 'button';
+          toggleIndyBtn.className = 'btn btn-secondary gov-independent-toggle';
+          toggleIndyBtn.textContent = 'Add an independent';
+          toggleIndyBtn.setAttribute('aria-expanded', 'false');
+          toggleIndyBtn.setAttribute('aria-controls', panelId);
+          var indyPanel = document.createElement('div');
+          indyPanel.className = 'gov-independent-panel';
+          indyPanel.id = panelId;
+          indyPanel.hidden = true;
           var indySelect = document.createElement('select');
           indySelect.className = 'gov-add-independent-select';
           indySelect.setAttribute('aria-label', 'Independent to add to the ' + seat.name);
@@ -7538,6 +7553,27 @@
           addIndyBtn.type = 'button';
           addIndyBtn.className = 'btn btn-secondary gov-add-independent-btn';
           addIndyBtn.textContent = 'Add independent';
+          var cancelIndyBtn = document.createElement('button');
+          cancelIndyBtn.type = 'button';
+          cancelIndyBtn.className = 'btn btn-secondary gov-independent-cancel';
+          cancelIndyBtn.textContent = 'Cancel';
+          function closeIndependentPanel(returnFocus) {
+            indyPanel.hidden = true;
+            toggleIndyBtn.setAttribute('aria-expanded', 'false');
+            if (returnFocus) toggleIndyBtn.focus();
+          }
+          toggleIndyBtn.addEventListener('click', function () {
+            if (indyPanel.hidden) {
+              indyPanel.hidden = false;
+              toggleIndyBtn.setAttribute('aria-expanded', 'true');
+              indySelect.focus();
+            } else {
+              closeIndependentPanel(true);
+            }
+          });
+          cancelIndyBtn.addEventListener('click', function () {
+            closeIndependentPanel(true);
+          });
           addIndyBtn.addEventListener('click', function () {
             var person = islanderById(indySelect.value);
             if (!person) return;
@@ -7551,9 +7587,24 @@
             renderGovernmentSeats(election);
             renderVoteMode();
             renderCountArea();
+            var cardNow = document.querySelector(
+              '.gov-seat-card[data-seat-id="' + seat.id + '"]');
+            var toggleNow = cardNow && cardNow.querySelector('.gov-independent-toggle');
+            if (toggleNow) {
+              toggleNow.focus();
+            } else if (cardNow) {
+              var headingNow = cardNow.querySelector('.gov-seat-title');
+              if (headingNow) {
+                headingNow.setAttribute('tabindex', '-1');
+                headingNow.focus();
+              }
+            }
           });
-          indyWrap.appendChild(indySelect);
-          indyWrap.appendChild(addIndyBtn);
+          indyPanel.appendChild(indySelect);
+          indyPanel.appendChild(addIndyBtn);
+          indyPanel.appendChild(cancelIndyBtn);
+          indyWrap.appendChild(toggleIndyBtn);
+          indyWrap.appendChild(indyPanel);
           addRow.appendChild(indyWrap);
         }
         if (addRow.children.length > 0) card.appendChild(addRow);
@@ -8699,7 +8750,7 @@
       return;
     }
     if (election.voteMode === 'auto') {
-      hint.textContent = 'Votes are generated for each seat from the islanders who vote for it, mainly from ideology, plus home family, party leader and sitting member bonuses, party swing and a little randomness. Party members put their own party candidate first in the seat where their party stands.';
+      hint.textContent = 'Votes are generated for each seat from the islanders who vote for it, mainly from ideology, plus a bonus for an islander of the seat family, party leader and sitting member bonuses, party swing and a little randomness. Party members put their own party candidate first in the seat where their party stands.';
       var formal = 0;
       var ballots = 0;
       election.seats.forEach(function (seat) {
@@ -9597,22 +9648,29 @@
     renderCountArea();
   });
 
-  /* Seat slider: 4 to 7 seats. Seats that stay keep their
-     candidates; a new island-wide seat is filled from the party
-     rankings, and a removed seat frees its candidates. */
-  $('govSeatCount').addEventListener('input', function () {
-    $('govSeatCountValue').textContent = $('govSeatCount').value + ' seats';
-  });
-  $('govSeatCount').addEventListener('change', function () {
+  /* Seat count: 4 to 7 seats, changed with Add a seat and
+     Remove a seat like candidate slots in a single-office
+     race. The four family seats stay. Adding appends an
+     island-wide seat; removing takes away the last island-wide
+     seat. Seats that stay keep their candidates and votes. */
+  function changeGovernmentSeatCount(total, focusButtonId) {
     var election = getEditingElection();
     if (!election || !isGovernmentElection(election) || election.countedAt) return;
-    var total = normaliseSeatCount(parseInt($('govSeatCount').value, 10));
+    total = normaliseSeatCount(total);
     if (total === election.seatCount) return;
     var existing = {};
-    election.seats.forEach(function (seat) { existing[seat.id] = seat; });
+    var preservedVotes = {};
+    var preservedTieBreaks = {};
+    election.seats.forEach(function (seat) {
+      existing[seat.id] = seat;
+      preservedVotes[seat.id] = seat.votes;
+      preservedTieBreaks[seat.id] = seat.tieBreaks;
+    });
+    var newSeatIds = [];
     election.seatCount = total;
     election.candidateCount = total;
     election.seats = governmentSeatDefinitions(total).map(function (definition) {
+      if (!existing[definition.id]) newSeatIds.push(definition.id);
       return existing[definition.id] || {
         id: definition.id,
         kind: definition.kind,
@@ -9626,11 +9684,13 @@
         winnerName: null
       };
     });
-    /* Fill any new seat from the rankings: each party's next
-       ranked member who is not already standing. */
+    /* Fill only a newly added island-wide seat from the
+       rankings: each party's highest-ranked member who is not
+       already standing. Hand-made changes in seats that stay,
+       including a seat left empty, are preserved. */
     var standing = govStandingIds(election);
     election.seats.forEach(function (seat) {
-      if (seat.candidates.length > 0) return;
+      if (newSeatIds.indexOf(seat.id) === -1) return;
       state.parties.forEach(function (party) {
         var ranked = rankedMemberIds(party.memberIds, party.leaderId);
         var person = null;
@@ -9644,8 +9704,28 @@
       });
     });
     refreshGovernmentVotes(election);
+    election.seats.forEach(function (seat) {
+      if (Object.prototype.hasOwnProperty.call(preservedVotes, seat.id)) {
+        seat.votes = preservedVotes[seat.id];
+        seat.tieBreaks = preservedTieBreaks[seat.id];
+      }
+    });
     save();
     renderElectionPage();
+    var focusButton = $(focusButtonId);
+    if (focusButton && focusButton.disabled) {
+      focusButton = $(focusButtonId === 'addGovSeatBtn'
+        ? 'removeGovSeatBtn' : 'addGovSeatBtn');
+    }
+    if (focusButton) focusButton.focus();
+  }
+  $('addGovSeatBtn').addEventListener('click', function () {
+    var election = getEditingElection();
+    if (election) changeGovernmentSeatCount(election.seatCount + 1, 'addGovSeatBtn');
+  });
+  $('removeGovSeatBtn').addEventListener('click', function () {
+    var election = getEditingElection();
+    if (election) changeGovernmentSeatCount(election.seatCount - 1, 'removeGovSeatBtn');
   });
 
   /* Refilling from the rankings replaces hand-made candidates,
